@@ -509,30 +509,34 @@ class App(ctk.CTk):
             return False
 
     def _enviar_arquivo_como_documento(self, wait, arquivo, nome, actions):
+        """Envia arquivo como documento usando o input oculto do DOM diretamente.
+
+        Os <input type="file"> do WhatsApp Web existem no DOM o tempo todo,
+        independente do menu de anexo estar aberto ou não. Enviamos o caminho
+        do arquivo direto neles, evitando cliques no menu (que quebram quando
+        o WhatsApp atualiza os seletores do botão de anexo).
+        """
         try:
             self._log(f"  → Enviando como documento para evitar sticker...", "info")
 
-            # Fecha overlays (emoji picker, etc.) antes de abrir o menu de anexo
+            arquivo_abs = os.path.abspath(arquivo)
+
+            # Fecha qualquer overlay aberto (emoji picker, etc.)
             try:
                 self.driver.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE)
-                time.sleep(0.6)
+                time.sleep(0.5)
             except Exception:
                 pass
 
-            # Clica no botão de anexo com ActionChains (clique real, abre o menu)
-            btn_anexo = wait.until(EC.presence_of_element_located((
-                By.XPATH,
-                "//*[@title='Attach' or @title='Anexar' "
-                "or @aria-label='Attach' or @aria-label='Anexar' "
-                "or @data-tab='9' or @data-testid='attach-button']",
-            )))
-            ActionChains(self.driver).move_to_element(btn_anexo).click().perform()
-            time.sleep(2.5)  # aguarda o menu abrir completamente
-
-            # Localiza o input de documentos pelo atributo accept.
-            # O input de fotos/vídeos tem "image"/"video" no accept → vira sticker.
-            # O input de documentos tem accept="*" → mantém o arquivo original.
+            # Os inputs de arquivo ficam no DOM mesmo com o menu fechado.
+            # Identificamos o de documentos pelo atributo accept:
+            #   - fotos/vídeos → accept contém "image" ou "video" → viraria sticker
+            #   - documentos   → accept="*" ou sem "image"/"video" → arquivo original
             inputs = self.driver.find_elements(By.XPATH, "//input[@type='file']")
+
+            if not inputs:
+                self._log(f"  ⚠ Nenhum input de arquivo no DOM para {nome}", "aviso")
+                return False
 
             input_doc = None
             for inp in inputs:
@@ -541,29 +545,24 @@ class App(ctk.CTk):
                     input_doc = inp
                     break
 
-            if input_doc is None and inputs:
+            if input_doc is None:
                 input_doc = inputs[-1]
 
-            if input_doc is None:
-                self._log(f"  ⚠ Nenhum input de arquivo encontrado para {nome}", "aviso")
-                return False
-
-            # Torna o input visível e usa send_keys com caminho absoluto
-            arquivo_abs = os.path.abspath(arquivo)
+            # Força o input a ser interagível (WhatsApp o mantém oculto via CSS)
             self.driver.execute_script(
                 "arguments[0].style.cssText='display:block!important;"
                 "visibility:visible!important;opacity:1!important;"
-                "width:1px;height:1px;';",
+                "position:fixed;top:0;left:0;width:1px;height:1px;';",
                 input_doc,
             )
             time.sleep(0.3)
             input_doc.send_keys(arquivo_abs)
             self._log(f"  → Arquivo selecionado para {nome}", "info")
-            time.sleep(5)  # aguarda upload/preview aparecer
+            time.sleep(5)  # aguarda preview/upload aparecer
 
-            # Envia: tenta botão send, fallback Enter
+            # Confirma envio — tenta botão send, fallback Enter
             try:
-                btn_enviar = wait.until(EC.element_to_be_clickable((
+                btn_enviar = WebDriverWait(self.driver, 15).until(EC.element_to_be_clickable((
                     By.XPATH, "//span[@data-testid='send'] | //div[@data-testid='send']"
                 )))
                 self.driver.execute_script("arguments[0].click();", btn_enviar)
@@ -576,7 +575,7 @@ class App(ctk.CTk):
             return True
 
         except Exception as e:
-            self._log(f"  ⚠ Erro ao enviar documento: {e}", "aviso")
+            self._log(f"  ⚠ Erro ao enviar documento [{type(e).__name__}]: {e}", "aviso")
             return False
 
     def _executar(self, df, mensagem_template, arquivo):
