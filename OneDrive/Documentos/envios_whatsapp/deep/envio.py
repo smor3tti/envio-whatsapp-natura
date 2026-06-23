@@ -3,7 +3,8 @@ import io
 import time
 import threading
 import tkinter as tk
-from tkinter import ttk, filedialog, scrolledtext, messagebox
+from tkinter import filedialog, messagebox, scrolledtext
+import customtkinter as ctk
 import pandas as pd
 import pyperclip
 from selenium import webdriver
@@ -17,116 +18,322 @@ from selenium.webdriver.chrome.options import Options
 from webdriver_manager.chrome import ChromeDriverManager
 import subprocess
 import psutil
-import shutil
 from PIL import Image
 import tempfile
+
+# ── Tema global ──────────────────────────────────────────────────────────────
+ctk.set_appearance_mode("dark")
+ctk.set_default_color_theme("green")
+
+VERDE      = "#25D366"   # verde WhatsApp
+VERDE_ESC  = "#128C7E"
+FUNDO      = "#111B21"   # fundo escuro WhatsApp
+PAINEL     = "#1F2C34"
+CARD       = "#2A3942"
+TEXTO      = "#E9EDEF"
+TEXTO_MUDO = "#8696A0"
+ERRO       = "#F15C6D"
+AVISO      = "#E5C07B"
+INFO       = "#56B6C2"
 
 CONTATOS_EXEMPLO = """Nome,Telefone
 sandro,(11)93466-5288
 Sf,(11)98859-6299"""
 
 
-class App(tk.Tk):
+class App(ctk.CTk):
     def __init__(self):
         super().__init__()
-        self.title("Envio WhatsApp - Natura")
-        self.geometry("820x700")
-        self.resizable(True, True)
-        self.configure(bg="#f0f0f0")
+        self.title("Envio WhatsApp · Natura")
+        self.geometry("860x720")
+        self.minsize(700, 580)
+        self.configure(fg_color=FUNDO)
+
         self.caminho_arquivo = tk.StringVar()
         self.driver = None
         self.enviando = False
         self.usar_instancia_existente = tk.BooleanVar(value=True)
+        self.tipo_envio = tk.StringVar(value="documento")
         self.pasta_downloads = os.path.join(os.path.expanduser("~"), "Downloads")
-        self.tipo_envio = tk.StringVar(value="documento")  # Alterado para "documento" como padrão
+
         self._build_ui()
 
+    # ── UI ───────────────────────────────────────────────────────────────────
+
     def _build_ui(self):
-        nb = ttk.Notebook(self)
-        nb.pack(fill="both", expand=True, padx=10, pady=10)
+        # Cabeçalho
+        header = ctk.CTkFrame(self, fg_color=PAINEL, corner_radius=0, height=56)
+        header.pack(fill="x", side="top")
+        header.pack_propagate(False)
 
-        # --- Aba 1: Contatos ---
-        aba_contatos = ttk.Frame(nb)
-        nb.add(aba_contatos, text="  Contatos  ")
+        ctk.CTkLabel(
+            header,
+            text="  💬  Envio WhatsApp · Natura",
+            font=ctk.CTkFont(family="Segoe UI", size=18, weight="bold"),
+            text_color=VERDE,
+        ).pack(side="left", padx=20)
 
-        ttk.Label(aba_contatos, text="Cole aqui os contatos no formato CSV (Nome,Telefone):").pack(anchor="w", padx=8, pady=(8, 2))
-        self.txt_contatos = scrolledtext.ScrolledText(aba_contatos, height=20, font=("Consolas", 10))
-        self.txt_contatos.pack(fill="both", expand=True, padx=8, pady=4)
+        # Notebook com abas
+        self.tabs = ctk.CTkTabview(
+            self,
+            fg_color=PAINEL,
+            segmented_button_fg_color=CARD,
+            segmented_button_selected_color=VERDE_ESC,
+            segmented_button_selected_hover_color=VERDE,
+            segmented_button_unselected_color=CARD,
+            segmented_button_unselected_hover_color="#344955",
+            text_color=TEXTO,
+            corner_radius=12,
+        )
+        self.tabs.pack(fill="both", expand=True, padx=14, pady=(10, 14))
+
+        self.tabs.add("👥  Contatos")
+        self.tabs.add("✉️  Mensagem")
+        self.tabs.add("🚀  Executar")
+
+        self._build_aba_contatos(self.tabs.tab("👥  Contatos"))
+        self._build_aba_mensagem(self.tabs.tab("✉️  Mensagem"))
+        self._build_aba_executar(self.tabs.tab("🚀  Executar"))
+
+    # ── Aba Contatos ─────────────────────────────────────────────────────────
+
+    def _build_aba_contatos(self, aba):
+        ctk.CTkLabel(
+            aba,
+            text="Cole os contatos em formato CSV  (Nome,Telefone):",
+            font=ctk.CTkFont(size=12),
+            text_color=TEXTO_MUDO,
+        ).pack(anchor="w", padx=4, pady=(8, 2))
+
+        self.txt_contatos = tk.Text(
+            aba,
+            font=("Consolas", 10),
+            bg=CARD, fg=TEXTO,
+            insertbackground=VERDE,
+            relief="flat",
+            bd=0,
+            padx=10, pady=8,
+        )
+        self.txt_contatos.pack(fill="both", expand=True, padx=4, pady=4)
         self.txt_contatos.insert("1.0", CONTATOS_EXEMPLO)
 
-        frame_btn_contatos = ttk.Frame(aba_contatos)
-        frame_btn_contatos.pack(fill="x", padx=8, pady=4)
-        ttk.Button(frame_btn_contatos, text="Importar CSV...", command=self._importar_csv).pack(side="left", padx=4)
-        ttk.Button(frame_btn_contatos, text="Limpar", command=lambda: self.txt_contatos.delete("1.0", "end")).pack(side="left")
+        frame_btn = ctk.CTkFrame(aba, fg_color="transparent")
+        frame_btn.pack(fill="x", padx=4, pady=6)
 
-        # --- Aba 2: Mensagem e Arquivo ---
-        aba_msg = ttk.Frame(nb)
-        nb.add(aba_msg, text="  Mensagem  ")
+        ctk.CTkButton(
+            frame_btn,
+            text="📂  Importar CSV",
+            command=self._importar_csv,
+            fg_color=VERDE_ESC,
+            hover_color=VERDE,
+            width=140,
+        ).pack(side="left", padx=(0, 8))
 
-        # Checkbox para usar instância existente
-        ttk.Checkbutton(aba_msg, text="Usar instância do WhatsApp já aberta no navegador (recomendado)", 
-                       variable=self.usar_instancia_existente).pack(anchor="w", padx=8, pady=(8, 2))
-        
-        ttk.Label(aba_msg, text="Texto da mensagem (use {nome} para personalizar):").pack(anchor="w", padx=8, pady=(2, 2))
-        self.txt_msg = scrolledtext.ScrolledText(aba_msg, height=10, font=("Arial", 11), wrap="word")
-        self.txt_msg.pack(fill="both", expand=True, padx=8, pady=4)
-        self.txt_msg.insert("1.0", "Olá {nome}, ative agora seu cadastro com esse kit com 6 batons, por apenas R$67.77\n\nGanhe um brinde 🎁")
+        ctk.CTkButton(
+            frame_btn,
+            text="🗑  Limpar",
+            command=lambda: self.txt_contatos.delete("1.0", "end"),
+            fg_color=CARD,
+            hover_color="#3D5260",
+            width=100,
+        ).pack(side="left")
 
-        ttk.Separator(aba_msg).pack(fill="x", padx=8, pady=6)
+    # ── Aba Mensagem ─────────────────────────────────────────────────────────
 
-        # Frame para opções de arquivo
-        frame_opcoes_arquivo = ttk.LabelFrame(aba_msg, text="Opções de Envio de Arquivo")
-        frame_opcoes_arquivo.pack(fill="x", padx=8, pady=4)
+    def _build_aba_mensagem(self, aba):
+        # Checkbox instância existente
+        self.chk_instancia = ctk.CTkCheckBox(
+            aba,
+            text="Usar instância do WhatsApp já aberta no navegador  (recomendado)",
+            variable=self.usar_instancia_existente,
+            checkmark_color=FUNDO,
+            fg_color=VERDE,
+            hover_color=VERDE_ESC,
+            font=ctk.CTkFont(size=12),
+            text_color=TEXTO,
+        )
+        self.chk_instancia.pack(anchor="w", padx=4, pady=(8, 6))
 
-        # Radio buttons para tipo de envio
-        ttk.Radiobutton(frame_opcoes_arquivo, text="Enviar como Documento (recomendado para não virar sticker)", 
-                       variable=self.tipo_envio, value="documento").pack(anchor="w", padx=8, pady=2)
-        ttk.Radiobutton(frame_opcoes_arquivo, text="Enviar como Imagem (pode virar sticker)", 
-                       variable=self.tipo_envio, value="imagem").pack(anchor="w", padx=8, pady=2)
-        
-        ttk.Label(frame_opcoes_arquivo, text="⚠️ Para evitar que a imagem vire sticker, selecione 'Documento'",
-                 foreground="red").pack(anchor="w", padx=8, pady=2)
+        ctk.CTkLabel(
+            aba,
+            text="Texto da mensagem  (use {nome} para personalizar):",
+            font=ctk.CTkFont(size=12),
+            text_color=TEXTO_MUDO,
+        ).pack(anchor="w", padx=4, pady=(0, 2))
 
-        ttk.Label(aba_msg, text="Arquivo para envio:").pack(anchor="w", padx=8, pady=(8, 2))
-        frame_arquivo = ttk.Frame(aba_msg)
-        frame_arquivo.pack(fill="x", padx=8, pady=4)
-        ttk.Entry(frame_arquivo, textvariable=self.caminho_arquivo, width=60).pack(side="left", expand=True, fill="x")
-        ttk.Button(frame_arquivo, text="Selecionar...", command=self._selecionar_arquivo).pack(side="left", padx=(6, 0))
+        self.txt_msg = tk.Text(
+            aba,
+            font=("Segoe UI", 11),
+            bg=CARD, fg=TEXTO,
+            insertbackground=VERDE,
+            relief="flat",
+            bd=0,
+            padx=10, pady=8,
+            wrap="word",
+            height=8,
+        )
+        self.txt_msg.pack(fill="both", expand=True, padx=4, pady=4)
+        self.txt_msg.insert(
+            "1.0",
+            "Olá {nome}, ative agora seu cadastro com esse kit com 6 batons, por apenas R$67.77\n\nGanhe um brinde 🎁",
+        )
 
-        # --- Aba 3: Execução ---
-        aba_exec = ttk.Frame(nb)
-        nb.add(aba_exec, text="  Executar  ")
+        # Separador visual
+        ctk.CTkFrame(aba, fg_color=CARD, height=2, corner_radius=2).pack(
+            fill="x", padx=4, pady=10
+        )
 
-        frame_topo = ttk.Frame(aba_exec)
-        frame_topo.pack(fill="x", padx=8, pady=8)
+        # Card de opções de arquivo
+        card = ctk.CTkFrame(aba, fg_color=CARD, corner_radius=10)
+        card.pack(fill="x", padx=4, pady=(0, 8))
 
-        self.btn_iniciar = ttk.Button(frame_topo, text="▶  Iniciar Envios", command=self._iniciar)
-        self.btn_iniciar.pack(side="left", padx=4)
-        self.btn_parar = ttk.Button(frame_topo, text="⏹  Parar", command=self._parar, state="disabled")
-        self.btn_parar.pack(side="left", padx=4)
-        
-        ttk.Button(frame_topo, text="🔄 Abrir Chrome com Debug", command=self._abrir_chrome_debug).pack(side="left", padx=4)
+        ctk.CTkLabel(
+            card,
+            text="Opções de envio de arquivo",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color=TEXTO,
+        ).pack(anchor="w", padx=12, pady=(10, 4))
 
-        self.progresso = ttk.Progressbar(aba_exec, mode="determinate")
-        self.progresso.pack(fill="x", padx=8, pady=(0, 6))
+        self.rb_doc = ctk.CTkRadioButton(
+            card,
+            text="Enviar como Documento  ✅  (recomendado — não vira sticker)",
+            variable=self.tipo_envio,
+            value="documento",
+            fg_color=VERDE,
+            hover_color=VERDE_ESC,
+            text_color=TEXTO,
+        )
+        self.rb_doc.pack(anchor="w", padx=12, pady=2)
 
-        ttk.Label(aba_exec, text="Log de envios:").pack(anchor="w", padx=8)
-        self.txt_log = scrolledtext.ScrolledText(aba_exec, height=22, font=("Consolas", 9), state="disabled", bg="#1e1e1e", fg="#d4d4d4")
-        self.txt_log.pack(fill="both", expand=True, padx=8, pady=(2, 8))
+        self.rb_img = ctk.CTkRadioButton(
+            card,
+            text="Enviar como Imagem  ⚠️  (pode virar sticker)",
+            variable=self.tipo_envio,
+            value="imagem",
+            fg_color=VERDE,
+            hover_color=VERDE_ESC,
+            text_color=TEXTO_MUDO,
+        )
+        self.rb_img.pack(anchor="w", padx=12, pady=(2, 8))
 
-        # Tags de cor no log
-        self.txt_log.tag_config("ok", foreground="#6fcf97")
-        self.txt_log.tag_config("erro", foreground="#eb5757")
-        self.txt_log.tag_config("info", foreground="#56b6c2")
-        self.txt_log.tag_config("aviso", foreground="#e5c07b")
+        # Linha de seleção de arquivo
+        frame_arq = ctk.CTkFrame(aba, fg_color="transparent")
+        frame_arq.pack(fill="x", padx=4, pady=(0, 4))
 
-    # ------------------------------------------------------------------ helpers
+        ctk.CTkLabel(
+            frame_arq,
+            text="Arquivo para envio:",
+            font=ctk.CTkFont(size=12),
+            text_color=TEXTO_MUDO,
+            width=130,
+            anchor="w",
+        ).pack(side="left")
+
+        ctk.CTkEntry(
+            frame_arq,
+            textvariable=self.caminho_arquivo,
+            fg_color=CARD,
+            border_color=VERDE_ESC,
+            text_color=TEXTO,
+            placeholder_text="Nenhum arquivo selecionado...",
+        ).pack(side="left", expand=True, fill="x", padx=(0, 8))
+
+        ctk.CTkButton(
+            frame_arq,
+            text="📎  Selecionar",
+            command=self._selecionar_arquivo,
+            fg_color=VERDE_ESC,
+            hover_color=VERDE,
+            width=120,
+        ).pack(side="left")
+
+    # ── Aba Executar ─────────────────────────────────────────────────────────
+
+    def _build_aba_executar(self, aba):
+        frame_topo = ctk.CTkFrame(aba, fg_color="transparent")
+        frame_topo.pack(fill="x", padx=4, pady=(8, 6))
+
+        self.btn_iniciar = ctk.CTkButton(
+            frame_topo,
+            text="▶  Iniciar Envios",
+            command=self._iniciar,
+            fg_color=VERDE,
+            hover_color=VERDE_ESC,
+            font=ctk.CTkFont(size=13, weight="bold"),
+            width=150,
+            height=36,
+        )
+        self.btn_iniciar.pack(side="left", padx=(0, 8))
+
+        self.btn_parar = ctk.CTkButton(
+            frame_topo,
+            text="⏹  Parar",
+            command=self._parar,
+            fg_color="#C0392B",
+            hover_color="#922B21",
+            state="disabled",
+            width=110,
+            height=36,
+        )
+        self.btn_parar.pack(side="left", padx=(0, 8))
+
+        ctk.CTkButton(
+            frame_topo,
+            text="🔄  Chrome Debug",
+            command=self._abrir_chrome_debug,
+            fg_color=CARD,
+            hover_color="#3D5260",
+            width=140,
+            height=36,
+        ).pack(side="left")
+
+        # Barra de progresso
+        self.progresso = ctk.CTkProgressBar(
+            aba,
+            fg_color=CARD,
+            progress_color=VERDE,
+            height=10,
+            corner_radius=5,
+        )
+        self.progresso.set(0)
+        self.progresso.pack(fill="x", padx=4, pady=(0, 8))
+
+        self._progresso_max = 1
+        self._progresso_val = 0
+
+        ctk.CTkLabel(
+            aba,
+            text="Log de envios:",
+            font=ctk.CTkFont(size=11),
+            text_color=TEXTO_MUDO,
+        ).pack(anchor="w", padx=4)
+
+        self.txt_log = tk.Text(
+            aba,
+            font=("Consolas", 9),
+            bg="#0D1418", fg=TEXTO,
+            relief="flat", bd=0,
+            padx=10, pady=8,
+            state="disabled",
+        )
+        self.txt_log.pack(fill="both", expand=True, padx=4, pady=(2, 4))
+
+        self.txt_log.tag_config("ok",    foreground=VERDE)
+        self.txt_log.tag_config("erro",  foreground=ERRO)
+        self.txt_log.tag_config("info",  foreground=INFO)
+        self.txt_log.tag_config("aviso", foreground=AVISO)
+
+    # ── Helpers ──────────────────────────────────────────────────────────────
 
     def _log(self, msg, tag="info"):
         self.txt_log.configure(state="normal")
         self.txt_log.insert("end", msg + "\n", tag)
         self.txt_log.see("end")
         self.txt_log.configure(state="disabled")
+
+    def _progresso_step(self):
+        self._progresso_val += 1
+        self.progresso.set(self._progresso_val / self._progresso_max)
 
     def _importar_csv(self):
         path = filedialog.askopenfilename(filetypes=[("CSV", "*.csv"), ("Todos", "*.*")])
@@ -139,86 +346,57 @@ class App(tk.Tk):
     def _selecionar_arquivo(self):
         path = filedialog.askopenfilename(
             title="Selecione imagem ou PDF",
-            filetypes=[("Imagem/PDF", "*.jpg *.jpeg *.png *.pdf"), ("Todos", "*.*")]
+            filetypes=[("Imagem/PDF", "*.jpg *.jpeg *.png *.pdf"), ("Todos", "*.*")],
         )
         if path:
             self.caminho_arquivo.set(path)
-            # Força envio como documento para evitar stickers
             self.tipo_envio.set("documento")
             self._log("Arquivo selecionado. Será enviado como DOCUMENTO para não virar sticker.", "aviso")
 
     def _abrir_chrome_debug(self):
-        """Abre o Chrome com debug habilitado para Windows 11"""
         try:
-            # Verifica se o Chrome já está aberto com debug
-            chrome_processes = []
-            for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
+            for proc in psutil.process_iter(["pid", "name", "cmdline"]):
                 try:
-                    if proc.info['name'] and 'chrome.exe' in proc.info['name'].lower():
-                        cmdline = ' '.join(proc.info['cmdline'] or [])
-                        if '--remote-debugging-port=9222' in cmdline:
-                            chrome_processes.append(proc)
+                    if proc.info["name"] and "chrome.exe" in proc.info["name"].lower():
+                        if "--remote-debugging-port=9222" in " ".join(proc.info["cmdline"] or []):
+                            self._log("Chrome com debug já está em execução!", "ok")
+                            messagebox.showinfo("Info", "Chrome com debug já está em execução!\n\nAcesse: http://localhost:9222")
+                            return
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     pass
-            
-            if chrome_processes:
-                self._log("Chrome com debug já está em execução!", "ok")
-                messagebox.showinfo("Info", "Chrome com debug já está em execução!\n\nAcesse: http://localhost:9222")
-                return
-            
-            # Caminhos possíveis do Chrome no Windows 11
+
             chrome_paths = [
                 r"C:\Program Files\Google\Chrome\Application\chrome.exe",
                 r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-                os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "Application", "chrome.exe")
+                os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "Application", "chrome.exe"),
             ]
-            
-            chrome_path = None
-            for path in chrome_paths:
-                if os.path.exists(path):
-                    chrome_path = path
-                    break
-            
+            chrome_path = next((p for p in chrome_paths if os.path.exists(p)), None)
+
             if not chrome_path:
-                self._log("Chrome não encontrado! Verifique a instalação.", "erro")
+                self._log("Chrome não encontrado!", "erro")
                 messagebox.showerror("Erro", "Google Chrome não encontrado!\nVerifique se está instalado.")
                 return
-            
-            # Cria diretório de perfil se não existir
+
             profile_dir = "C:\\ChromeDebugProfile"
-            if not os.path.exists(profile_dir):
-                os.makedirs(profile_dir)
-            
-            # Abre o Chrome com debug
-            subprocess.Popen([
-                chrome_path,
-                "--remote-debugging-port=9222",
-                f"--user-data-dir={profile_dir}",
-                "https://web.whatsapp.com"
-            ], shell=True)
-            
+            os.makedirs(profile_dir, exist_ok=True)
+
+            subprocess.Popen(
+                [chrome_path, "--remote-debugging-port=9222", f"--user-data-dir={profile_dir}", "https://web.whatsapp.com"],
+                shell=True,
+            )
             self._log("Chrome aberto com debug na porta 9222!", "ok")
-            self._log("Acesse: http://localhost:9222 para verificar", "info")
-            
-            # Dá tempo para o Chrome abrir
             time.sleep(3)
-            
             messagebox.showinfo(
                 "Chrome com Debug",
-                "Chrome aberto com debug habilitado!\n\n"
-                "1. Faça login no WhatsApp Web\n"
-                "2. Volte ao programa e clique em 'Iniciar Envios'\n"
-                "3. Marque a opção 'Usar instância existente'"
+                "Chrome aberto!\n\n1. Faça login no WhatsApp Web\n2. Clique em 'Iniciar Envios'",
             )
-            
         except Exception as e:
-            self._log(f"Erro ao abrir Chrome com debug: {e}", "erro")
-            messagebox.showerror("Erro", f"Erro ao abrir Chrome:\n{str(e)}")
+            self._log(f"Erro ao abrir Chrome: {e}", "erro")
+            messagebox.showerror("Erro", str(e))
 
-    # ------------------------------------------------------------------ lógica principal
+    # ── Lógica principal ─────────────────────────────────────────────────────
 
     def _iniciar(self):
-        # Validações
         csv_texto = self.txt_contatos.get("1.0", "end").strip()
         mensagem_template = self.txt_msg.get("1.0", "end").strip()
         arquivo = self.caminho_arquivo.get().strip()
@@ -244,14 +422,16 @@ class App(tk.Tk):
         self.enviando = True
         self.btn_iniciar.configure(state="disabled")
         self.btn_parar.configure(state="normal")
-        self.progresso["value"] = 0
-        self.progresso["maximum"] = len(df)
+
+        self._progresso_max = len(df)
+        self._progresso_val = 0
+        self.progresso.set(0)
+
         self.txt_log.configure(state="normal")
         self.txt_log.delete("1.0", "end")
         self.txt_log.configure(state="disabled")
 
-        thread = threading.Thread(target=self._executar, args=(df, mensagem_template, arquivo), daemon=True)
-        thread.start()
+        threading.Thread(target=self._executar, args=(df, mensagem_template, arquivo), daemon=True).start()
 
     def _parar(self):
         self.enviando = False
@@ -260,33 +440,24 @@ class App(tk.Tk):
         self.btn_iniciar.configure(state="normal")
 
     def _conectar_whatsapp(self):
-        """Conecta ao WhatsApp usando instância existente ou criando uma nova"""
         if self.usar_instancia_existente.get():
-            # Tenta conectar a uma instância existente do Chrome
-            self._log("Tentando conectar à instância existente do Chrome...", "info")
+            self._log("Conectando à instância existente do Chrome...", "info")
             try:
                 options = Options()
                 options.add_experimental_option("debuggerAddress", "127.0.0.1:9222")
-                
-                # Para Windows 11 - evitar problemas de permissão
                 options.add_argument("--disable-gpu")
                 options.add_argument("--no-sandbox")
                 options.add_argument("--disable-dev-shm-usage")
-                
-                # Usa o Service para gerenciar o ChromeDriver
-                service = Service(ChromeDriverManager().install())
-                self.driver = webdriver.Chrome(service=service, options=options)
-                self._log("Conectado à instância existente do Chrome!", "ok")
+                self.driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=options)
+                self._log("Conectado à instância existente!", "ok")
                 return True
             except Exception as e:
-                self._log(f"Não foi possível conectar à instância existente: {e}", "erro")
-                self._log("Tente clicar em 'Abrir Chrome com Debug' primeiro.", "aviso")
+                self._log(f"Não foi possível conectar: {e}", "erro")
+                self._log("Clique em 'Chrome Debug' primeiro.", "aviso")
                 return False
-        else:
-            return self._iniciar_novo_chrome()
+        return self._iniciar_novo_chrome()
 
     def _iniciar_novo_chrome(self):
-        """Inicia uma nova instância do Chrome"""
         try:
             options = Options()
             options.add_argument("--start-maximized")
@@ -294,50 +465,29 @@ class App(tk.Tk):
             options.add_argument("--disable-gpu")
             options.add_argument("--no-sandbox")
             options.add_argument("--disable-dev-shm-usage")
-            
-            # Para Windows 11 - perfil separado para não interferir com o Chrome aberto
-            profile_dir = "C:\\ChromeWhatsAppProfile"
-            if not os.path.exists(profile_dir):
-                os.makedirs(profile_dir)
-            options.add_argument(f"--user-data-dir={profile_dir}")
-            
-            # Configurações específicas para Windows 11
-            prefs = {
-                "profile.default_content_setting_values.notifications": 2,
-                "profile.default_content_setting_values.media_stream_mic": 1,
-                "profile.default_content_setting_values.media_stream_camera": 1,
-                "profile.default_content_setting_values.geolocation": 1,
-                "profile.default_content_setting_values.popups": 1,
-            }
-            options.add_experimental_option("prefs", prefs)
+            options.add_argument("--remote-debugging-port=9222")
 
-            # Aponta para o Chrome instalado
+            profile_dir = "C:\\ChromeWhatsAppProfile"
+            os.makedirs(profile_dir, exist_ok=True)
+            options.add_argument(f"--user-data-dir={profile_dir}")
+
+            options.add_experimental_option("prefs", {
+                "profile.default_content_setting_values.notifications": 2,
+            })
+
             chrome_paths = [
                 r"C:\Program Files\Google\Chrome\Application\chrome.exe",
                 r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
             ]
-            
-            chrome_path = None
-            for path in chrome_paths:
-                if os.path.exists(path):
-                    chrome_path = path
-                    break
-            
+            chrome_path = next((p for p in chrome_paths if os.path.exists(p)), None)
             if chrome_path:
                 options.binary_location = chrome_path
 
-            # Para usar debugger em futuras execuções
-            options.add_argument("--remote-debugging-port=9222")
-
-            service = Service(ChromeDriverManager().install())
-            self.driver = webdriver.Chrome(service=service, options=options)
-            self._log("Nova instância do Chrome iniciada com sucesso!", "ok")
-            
-            # Abre o WhatsApp Web
+            self.driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=options)
+            self._log("Nova instância do Chrome iniciada!", "ok")
             self.driver.get("https://web.whatsapp.com")
             self._log("Escaneie o QR Code no navegador.", "aviso")
 
-            # Aguarda o QR Code ser escaneado
             continuar = threading.Event()
             self.after(0, lambda: self._aguardar_qr(continuar))
             continuar.wait()
@@ -345,60 +495,44 @@ class App(tk.Tk):
             if not self.enviando:
                 return False
 
-            # Aguarda o WhatsApp carregar completamente
-            self._log("Aguardando carregamento completo do WhatsApp...", "info")
+            self._log("Aguardando carregamento do WhatsApp...", "info")
             wait = WebDriverWait(self.driver, 60)
             try:
-                # Espera o painel de conversas carregar
                 wait.until(EC.presence_of_element_located((By.XPATH, "//div[@data-testid='chat-list']")))
-                self._log("WhatsApp carregado completamente!", "ok")
-            except:
-                # Tenta outro seletor
-                try:
-                    wait.until(EC.presence_of_element_located((By.XPATH, "//div[@data-tab='1']")))
-                    self._log("WhatsApp carregado!", "ok")
-                except:
-                    self._log("Não foi possível confirmar o carregamento do WhatsApp, mas continuando...", "aviso")
-            
+                self._log("WhatsApp carregado!", "ok")
+            except Exception:
+                self._log("Continuando sem confirmação de carregamento...", "aviso")
+
             return True
         except Exception as e:
             self._log(f"Erro ao iniciar Chrome: {e}", "erro")
-            self._log("Verifique se o Google Chrome está instalado.", "erro")
             return False
 
     def _enviar_arquivo_como_documento(self, wait, arquivo, nome, actions):
-        """FORÇA o envio de qualquer arquivo como documento (evita stickers)"""
         try:
             self._log(f"  → Enviando como documento para evitar sticker...", "info")
 
-            # 1. Clica no botão de anexo
             btn_anexo = wait.until(EC.element_to_be_clickable((
                 By.XPATH,
                 "//*[@title='Attach' or @title='Anexar' "
                 "or @aria-label='Attach' or @aria-label='Anexar' "
-                "or @data-tab='9' or @data-testid='attach-button']"
+                "or @data-tab='9' or @data-testid='attach-button']",
             )))
             btn_anexo.click()
             time.sleep(1.5)
 
-            # 2. Localiza o input de arquivo correto ANTES de clicar no menu visível.
-            #    O WhatsApp Web expõe vários <input type="file"> ocultos:
-            #      - input de fotos/vídeos: accept contém "image" → vira sticker
-            #      - input de documentos:   accept = "*" ou não contém "image"
-            #    Usamos send_keys diretamente no input de documentos para evitar o
-            #    diálogo nativo do SO (que o Selenium não controla bem no Windows).
+            # Seleciona o input de documentos pelo atributo accept
+            # (não contém "image" nem "video" → não vira sticker)
             time.sleep(1)
             inputs = self.driver.find_elements(By.XPATH, "//input[@type='file']")
 
             input_doc = None
             for inp in inputs:
                 accept = (inp.get_attribute("accept") or "").lower()
-                # Input de documento não tem "image" nem "video" no accept
                 if "image" not in accept and "video" not in accept:
                     input_doc = inp
                     break
 
-            # Fallback: se não achou por accept, pega o último (geralmente é doc)
             if input_doc is None and inputs:
                 input_doc = inputs[-1]
 
@@ -406,29 +540,23 @@ class App(tk.Tk):
                 self._log(f"  ⚠ Nenhum input de arquivo encontrado para {nome}", "aviso")
                 return False
 
-            # Torna o input acessível ao send_keys
             self.driver.execute_script(
                 "arguments[0].style.display='block';"
                 "arguments[0].style.visibility='visible';"
                 "arguments[0].style.opacity='1';",
-                input_doc
+                input_doc,
             )
-
-            # 3. Envia o caminho do arquivo
             input_doc.send_keys(arquivo)
             self._log(f"  → Arquivo selecionado para {nome}", "info")
             time.sleep(4)
 
-            # 4. Confirma o envio
             try:
                 btn_enviar = wait.until(EC.element_to_be_clickable((
-                    By.XPATH,
-                    "//span[@data-testid='send'] | //div[@data-testid='send']"
+                    By.XPATH, "//span[@data-testid='send'] | //div[@data-testid='send']"
                 )))
                 btn_enviar.click()
                 self._log(f"  → Documento enviado para {nome}", "ok")
             except Exception:
-                # Fallback: pressiona Enter
                 actions.send_keys(Keys.ENTER).perform()
                 self._log(f"  → Documento enviado (Enter) para {nome}", "ok")
 
@@ -440,17 +568,14 @@ class App(tk.Tk):
             return False
 
     def _executar(self, df, mensagem_template, arquivo):
-        # Conecta ao WhatsApp
         if not self._conectar_whatsapp():
             self._finalizar()
             return
 
         wait = WebDriverWait(self.driver, 30)
         total = len(df)
-        tipo_envio = self.tipo_envio.get()
 
-        # Se for imagem, avisa que vai enviar como documento
-        if arquivo and os.path.splitext(arquivo)[1].lower() in ['.jpg', '.jpeg', '.png']:
+        if arquivo and os.path.splitext(arquivo)[1].lower() in (".jpg", ".jpeg", ".png"):
             self._log("📌 IMAGEM detectada! Será enviada como DOCUMENTO para não virar sticker.", "aviso")
 
         for index, linha in df.iterrows():
@@ -459,34 +584,29 @@ class App(tk.Tk):
 
             nome = linha["Nome"]
             telefone_cru = str(linha["Telefone"])
-            numeros = "".join([c for c in telefone_cru if c.isdigit()])
+            numeros = "".join(c for c in telefone_cru if c.isdigit())
 
             if len(numeros) < 10:
-                self._log(f"Pulado (número fixo/inválido): {nome}", "aviso")
-                self.after(0, lambda: self.progresso.step(1))
+                self._log(f"Pulado (número inválido): {nome}", "aviso")
+                self.after(0, self._progresso_step)
                 continue
 
             numero_formatado = f"55{numeros}" if not numeros.startswith("55") else numeros
             self._log(f"Processando: {nome} ({numero_formatado})...", "info")
 
             try:
-                # Abre a conversa
                 self.driver.get(f"https://web.whatsapp.com/send?phone={numero_formatado}&text=")
                 time.sleep(4)
 
-                # Aguarda o campo de mensagem
                 campo = wait.until(EC.presence_of_element_located((
                     By.XPATH,
-                    "//div[@contenteditable='true' and (@data-tab='10' or contains(@aria-label, 'Digite uma mensagem'))]"
+                    "//div[@contenteditable='true' and (@data-tab='10' or contains(@aria-label, 'Digite uma mensagem'))]",
                 )))
                 time.sleep(2)
                 campo.click()
                 time.sleep(1)
 
-                # Substitui {nome} na mensagem
                 mensagem_personalizada = mensagem_template.replace("{nome}", nome)
-
-                # Enviar texto
                 pyperclip.copy(mensagem_personalizada)
                 actions = ActionChains(self.driver)
                 actions.key_down(Keys.CONTROL).send_keys("v").key_up(Keys.CONTROL).perform()
@@ -495,9 +615,7 @@ class App(tk.Tk):
                 self._log(f"  → Texto enviado para {nome}", "info")
                 time.sleep(3)
 
-                # Enviar arquivo (opcional) - SEMPRE como documento
                 if arquivo and self.enviando:
-                    # FORÇA envio como documento para evitar stickers
                     self._enviar_arquivo_como_documento(wait, arquivo, nome, actions)
                 else:
                     time.sleep(3)
@@ -506,16 +624,15 @@ class App(tk.Tk):
 
             except Exception as error:
                 self._log(f"✘ Falha: {nome} — {error}", "erro")
-                # Tira screenshot do erro para debug
                 try:
                     screenshot_path = os.path.join(self.pasta_downloads, f"erro_{nome}.png")
                     self.driver.save_screenshot(screenshot_path)
-                    self._log(f"  → Screenshot salvo em: {screenshot_path}", "aviso")
-                except:
+                    self._log(f"  → Screenshot: {screenshot_path}", "aviso")
+                except Exception:
                     pass
                 time.sleep(5)
 
-            self.after(0, lambda: self.progresso.step(1))
+            self.after(0, self._progresso_step)
 
         self._log(f"\nDisparos encerrados! ({index + 1}/{total} processados)", "ok")
         self._finalizar()
@@ -526,7 +643,7 @@ class App(tk.Tk):
             "Escaneie o QR Code no navegador Chrome que foi aberto.\n\n"
             "Aguarde o WhatsApp carregar COMPLETAMENTE todas as conversas,\n"
             "depois clique em OK para iniciar os envios.\n\n"
-            "Clique em Cancelar para abortar."
+            "Clique em Cancelar para abortar.",
         )
         if not resposta:
             self.enviando = False
