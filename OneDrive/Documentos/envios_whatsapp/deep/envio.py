@@ -53,7 +53,7 @@ class App(ctk.CTk):
         self.driver = None
         self.enviando = False
         self.usar_instancia_existente = tk.BooleanVar(value=True)
-        self.tipo_envio = tk.StringVar(value="documento")
+        self.tipo_envio = tk.StringVar(value="pdf")   # "pdf" | "imagem" | "documento"
         self.pasta_downloads = os.path.join(os.path.expanduser("~"), "Downloads")
 
         self._build_ui()
@@ -194,27 +194,36 @@ class App(ctk.CTk):
             text_color=TEXTO,
         ).pack(anchor="w", padx=12, pady=(10, 4))
 
-        self.rb_doc = ctk.CTkRadioButton(
+        ctk.CTkRadioButton(
             card,
-            text="Enviar como Documento  ✅  (recomendado — não vira sticker)",
+            text="🟢  Converter imagem para PDF antes de enviar  (100% sem sticker)",
+            variable=self.tipo_envio,
+            value="pdf",
+            fg_color=VERDE,
+            hover_color=VERDE_ESC,
+            text_color=TEXTO,
+            font=ctk.CTkFont(size=12, weight="bold"),
+        ).pack(anchor="w", padx=12, pady=(4, 2))
+
+        ctk.CTkRadioButton(
+            card,
+            text="📄  Enviar como Documento (tenta via WhatsApp Web)",
             variable=self.tipo_envio,
             value="documento",
             fg_color=VERDE,
             hover_color=VERDE_ESC,
             text_color=TEXTO,
-        )
-        self.rb_doc.pack(anchor="w", padx=12, pady=2)
+        ).pack(anchor="w", padx=12, pady=2)
 
-        self.rb_img = ctk.CTkRadioButton(
+        ctk.CTkRadioButton(
             card,
-            text="Enviar como Imagem  ⚠️  (pode virar sticker)",
+            text="🖼️  Enviar como Imagem  ⚠️  (pode virar sticker)",
             variable=self.tipo_envio,
             value="imagem",
             fg_color=VERDE,
             hover_color=VERDE_ESC,
             text_color=TEXTO_MUDO,
-        )
-        self.rb_img.pack(anchor="w", padx=12, pady=(2, 8))
+        ).pack(anchor="w", padx=12, pady=(2, 10))
 
         # Linha de seleção de arquivo
         frame_arq = ctk.CTkFrame(aba, fg_color="transparent")
@@ -343,6 +352,14 @@ class App(ctk.CTk):
             self.txt_contatos.delete("1.0", "end")
             self.txt_contatos.insert("1.0", conteudo)
 
+    def _converter_para_pdf(self, caminho_imagem):
+        """Converte JPG/PNG para PDF temporário. Retorna o caminho do PDF."""
+        img = Image.open(caminho_imagem).convert("RGB")
+        tmp = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False)
+        tmp.close()
+        img.save(tmp.name, "PDF", resolution=150)
+        return tmp.name
+
     def _selecionar_arquivo(self):
         path = filedialog.askopenfilename(
             title="Selecione imagem ou PDF",
@@ -350,8 +367,7 @@ class App(ctk.CTk):
         )
         if path:
             self.caminho_arquivo.set(path)
-            self.tipo_envio.set("documento")
-            self._log("Arquivo selecionado. Será enviado como DOCUMENTO para não virar sticker.", "aviso")
+            self._log(f"Arquivo selecionado: {os.path.basename(path)}", "aviso")
 
     def _abrir_chrome_debug(self):
         try:
@@ -508,36 +524,122 @@ class App(ctk.CTk):
             self._log(f"Erro ao iniciar Chrome: {e}", "erro")
             return False
 
-    def _enviar_arquivo_como_documento(self, wait, arquivo, nome, actions):
-        """Envia arquivo como documento usando o input oculto do DOM diretamente.
-
-        Os <input type="file"> do WhatsApp Web existem no DOM o tempo todo,
-        independente do menu de anexo estar aberto ou não. Enviamos o caminho
-        do arquivo direto neles, evitando cliques no menu (que quebram quando
-        o WhatsApp atualiza os seletores do botão de anexo).
+    def _enviar_arquivo_como_documento(self, arquivo, nome, numero_formatado):
+        """Reabre a conversa, clica no botão de anexo (encontrado pelo DOM relativo
+        ao campo de texto) e envia o arquivo como documento.
         """
         try:
             self._log(f"  → Enviando como documento para evitar sticker...", "info")
-
             arquivo_abs = os.path.abspath(arquivo)
 
-            # Fecha qualquer overlay aberto (emoji picker, etc.)
-            try:
-                self.driver.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE)
-                time.sleep(0.5)
-            except Exception:
-                pass
+            # Reabre a conversa — após enviar o texto via send?phone=... o WhatsApp
+            # desmonta o painel de conversa e volta ao chatlist.
+            self.driver.get(f"https://web.whatsapp.com/send?phone={numero_formatado}&text=")
+            time.sleep(4)
 
-            # Os inputs de arquivo ficam no DOM mesmo com o menu fechado.
-            # Identificamos o de documentos pelo atributo accept:
-            #   - fotos/vídeos → accept contém "image" ou "video" → viraria sticker
-            #   - documentos   → accept="*" ou sem "image"/"video" → arquivo original
-            inputs = self.driver.find_elements(By.XPATH, "//input[@type='file']")
+            # Aguarda o campo de texto ficar disponível
+            wait_local = WebDriverWait(self.driver, 30)
+            campo = wait_local.until(EC.presence_of_element_located((
+                By.XPATH,
+                "//div[@contenteditable='true' and "
+                "(@data-tab='10' or contains(@aria-label,'Digite uma mensagem'))]",
+            )))
+            time.sleep(1.5)
+            campo.click()
+            time.sleep(1)
 
-            if not inputs:
-                self._log(f"  ⚠ Nenhum input de arquivo no DOM para {nome}", "aviso")
+            # Encontra o botão de anexo navegando pelo DOM a partir do campo de texto.
+            # querySelector feito dentro do JS — evita StaleElementReferenceException.
+            # Não pressionamos Escape aqui pois fecha a conversa no WhatsApp Web.
+            clicou = self.driver.execute_script("""
+                var compose = document.querySelector(
+                    '[data-tab="10"][contenteditable="true"], ' +
+                    'div[contenteditable="true"][aria-label], ' +
+                    'div[contenteditable="true"]'
+                );
+                if (!compose) return '__NO_COMPOSE__';
+                var allIcons = [];
+                var allBtns  = [];
+                var node = compose;
+                for (var i = 0; i < 12; i++) {
+                    node = node.parentElement;
+                    if (!node) break;
+                    var spans = node.querySelectorAll('span[data-icon]');
+                    for (var j = 0; j < spans.length; j++) {
+                        var ic = (spans[j].getAttribute('data-icon') || '').toLowerCase();
+                        allIcons.push(ic);
+                        if (ic.includes('attach') || ic.includes('clip') || ic.includes('plus')) {
+                            spans[j].click();
+                            return 'icon:' + ic;
+                        }
+                    }
+                    var btns = node.querySelectorAll('button');
+                    for (var k = 0; k < btns.length; k++) {
+                        var al = (btns[k].getAttribute('aria-label') || '').toLowerCase();
+                        allBtns.push(al || '?');
+                        if (al.includes('attach') || al.includes('clip') || al.includes('anexar')) {
+                            btns[k].click();
+                            return 'aria:' + al;
+                        }
+                    }
+                }
+                return '__NOT_FOUND__ icons=[' + allIcons.join(',') + '] btns=[' + allBtns.join(',') + ']';
+            """)
+
+            if not clicou or clicou.startswith('__'):
+                self._log(f"  ⚠ Botão de anexo não encontrado: {clicou}", "aviso")
                 return False
 
+            self._log(f"  → Menu aberto ({clicou}), procurando opção Documento...", "info")
+            time.sleep(1.5)
+
+            # Clica na opção "Documento" do submenu para que o input correto apareça.
+            # O plus-rounded abre o menu de anexo; dentro dele há "Documento"/"Document".
+            clicou_doc = self.driver.execute_script("""
+                var termos = ['document', 'documento', 'documents', 'docs'];
+
+                // Tenta por texto em qualquer elemento folha visível
+                var all = document.querySelectorAll('*');
+                for (var i = 0; i < all.length; i++) {
+                    var el = all[i];
+                    if (el.children.length > 2) continue;
+                    var txt = (el.innerText || el.textContent || '').trim().toLowerCase();
+                    for (var t = 0; t < termos.length; t++) {
+                        if (txt === termos[t]) {
+                            el.click();
+                            return 'text:' + txt;
+                        }
+                    }
+                }
+
+                // Tenta por ícone de documento
+                var icons = document.querySelectorAll('span[data-icon]');
+                for (var j = 0; j < icons.length; j++) {
+                    var ic = (icons[j].getAttribute('data-icon') || '').toLowerCase();
+                    if (ic.includes('doc')) {
+                        icons[j].click();
+                        return 'icon:' + ic;
+                    }
+                }
+                return null;
+            """)
+            self._log(f"  → Opção documento: {clicou_doc}", "info")
+            time.sleep(1.5)
+
+            # Agora o input de documento deve estar no DOM
+            # Aguarda aparecer 2+ inputs (foto + documento) ou apenas o de documento
+            try:
+                WebDriverWait(self.driver, 10).until(
+                    lambda d: len(d.find_elements(By.XPATH, "//input[@type='file']")) > 0
+                )
+            except Exception:
+                self._log(f"  ⚠ Inputs não apareceram para {nome}", "aviso")
+                return False
+
+            inputs = self.driver.find_elements(By.XPATH, "//input[@type='file']")
+            self._log(f"  → {len(inputs)} input(s) no DOM", "info")
+
+            # Escolhe o input sem "image"/"video" no accept → é o de documentos
             input_doc = None
             for inp in inputs:
                 accept = (inp.get_attribute("accept") or "").lower()
@@ -545,10 +647,17 @@ class App(ctk.CTk):
                     input_doc = inp
                     break
 
+            # Fallback: tenta inputs[0] e inputs[-1], loga accept de todos
             if input_doc is None:
-                input_doc = inputs[-1]
+                for i, inp in enumerate(inputs):
+                    self._log(f"  [DEBUG] input[{i}] accept='{inp.get_attribute('accept')}'", "aviso")
+                input_doc = inputs[0] if inputs else None
 
-            # Força o input a ser interagível (WhatsApp o mantém oculto via CSS)
+            if input_doc is None:
+                self._log(f"  ⚠ Nenhum input de documento encontrado para {nome}", "aviso")
+                return False
+
+            # Torna o input interagível e envia o caminho
             self.driver.execute_script(
                 "arguments[0].style.cssText='display:block!important;"
                 "visibility:visible!important;opacity:1!important;"
@@ -558,9 +667,9 @@ class App(ctk.CTk):
             time.sleep(0.3)
             input_doc.send_keys(arquivo_abs)
             self._log(f"  → Arquivo selecionado para {nome}", "info")
-            time.sleep(5)  # aguarda preview/upload aparecer
+            time.sleep(5)
 
-            # Confirma envio — tenta botão send, fallback Enter
+            # Confirma envio
             try:
                 btn_enviar = WebDriverWait(self.driver, 15).until(EC.element_to_be_clickable((
                     By.XPATH, "//span[@data-testid='send'] | //div[@data-testid='send']"
@@ -585,11 +694,24 @@ class App(ctk.CTk):
 
         wait = WebDriverWait(self.driver, 30)
         total = len(df)
+        tipo_envio = self.tipo_envio.get()
 
-        if arquivo and os.path.splitext(arquivo)[1].lower() in (".jpg", ".jpeg", ".png"):
-            self._log("📌 IMAGEM detectada! Será enviada como DOCUMENTO para não virar sticker.", "aviso")
+        # Pré-converte imagem para PDF uma única vez (fora do loop por contato)
+        arquivo_envio = arquivo
+        pdf_temp = None
+        eh_imagem = arquivo and os.path.splitext(arquivo)[1].lower() in (".jpg", ".jpeg", ".png")
+        if arquivo and eh_imagem and tipo_envio == "pdf":
+            try:
+                pdf_temp = self._converter_para_pdf(arquivo)
+                arquivo_envio = pdf_temp
+                self._log(f"🖼→📄 Imagem convertida para PDF: {pdf_temp}", "ok")
+            except Exception as e:
+                self._log(f"⚠ Falha ao converter para PDF: {e} — enviando original", "aviso")
+        elif arquivo and eh_imagem:
+            self._log("📌 IMAGEM detectada! Modo: " + tipo_envio, "aviso")
 
-        for index, linha in df.iterrows():
+        try:
+          for index, linha in df.iterrows():
             if not self.enviando:
                 break
 
@@ -626,8 +748,8 @@ class App(ctk.CTk):
                 self._log(f"  → Texto enviado para {nome}", "info")
                 time.sleep(3)
 
-                if arquivo and self.enviando:
-                    self._enviar_arquivo_como_documento(wait, arquivo, nome, actions)
+                if arquivo_envio and self.enviando:
+                    self._enviar_arquivo_como_documento(arquivo_envio, nome, numero_formatado)
                 else:
                     time.sleep(3)
 
@@ -644,6 +766,14 @@ class App(ctk.CTk):
                 time.sleep(5)
 
             self.after(0, self._progresso_step)
+
+        finally:
+            # Remove PDF temporário gerado pela conversão de imagem
+            if pdf_temp and os.path.exists(pdf_temp):
+                try:
+                    os.remove(pdf_temp)
+                except Exception:
+                    pass
 
         self._log(f"\nDisparos encerrados! ({index + 1}/{total} processados)", "ok")
         self._finalizar()
