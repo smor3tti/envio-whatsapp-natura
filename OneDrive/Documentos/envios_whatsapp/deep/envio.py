@@ -512,18 +512,26 @@ class App(ctk.CTk):
         try:
             self._log(f"  → Enviando como documento para evitar sticker...", "info")
 
-            btn_anexo = wait.until(EC.element_to_be_clickable((
+            # Fecha overlays (emoji picker, etc.) antes de abrir o menu de anexo
+            try:
+                self.driver.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE)
+                time.sleep(0.6)
+            except Exception:
+                pass
+
+            # Clica no botão de anexo com ActionChains (clique real, abre o menu)
+            btn_anexo = wait.until(EC.presence_of_element_located((
                 By.XPATH,
                 "//*[@title='Attach' or @title='Anexar' "
                 "or @aria-label='Attach' or @aria-label='Anexar' "
                 "or @data-tab='9' or @data-testid='attach-button']",
             )))
-            btn_anexo.click()
-            time.sleep(1.5)
+            ActionChains(self.driver).move_to_element(btn_anexo).click().perform()
+            time.sleep(2.5)  # aguarda o menu abrir completamente
 
-            # Seleciona o input de documentos pelo atributo accept
-            # (não contém "image" nem "video" → não vira sticker)
-            time.sleep(1)
+            # Localiza o input de documentos pelo atributo accept.
+            # O input de fotos/vídeos tem "image"/"video" no accept → vira sticker.
+            # O input de documentos tem accept="*" → mantém o arquivo original.
             inputs = self.driver.find_elements(By.XPATH, "//input[@type='file']")
 
             input_doc = None
@@ -540,24 +548,28 @@ class App(ctk.CTk):
                 self._log(f"  ⚠ Nenhum input de arquivo encontrado para {nome}", "aviso")
                 return False
 
+            # Torna o input visível e usa send_keys com caminho absoluto
+            arquivo_abs = os.path.abspath(arquivo)
             self.driver.execute_script(
-                "arguments[0].style.display='block';"
-                "arguments[0].style.visibility='visible';"
-                "arguments[0].style.opacity='1';",
+                "arguments[0].style.cssText='display:block!important;"
+                "visibility:visible!important;opacity:1!important;"
+                "width:1px;height:1px;';",
                 input_doc,
             )
-            input_doc.send_keys(arquivo)
+            time.sleep(0.3)
+            input_doc.send_keys(arquivo_abs)
             self._log(f"  → Arquivo selecionado para {nome}", "info")
-            time.sleep(4)
+            time.sleep(5)  # aguarda upload/preview aparecer
 
+            # Envia: tenta botão send, fallback Enter
             try:
                 btn_enviar = wait.until(EC.element_to_be_clickable((
                     By.XPATH, "//span[@data-testid='send'] | //div[@data-testid='send']"
                 )))
-                btn_enviar.click()
+                self.driver.execute_script("arguments[0].click();", btn_enviar)
                 self._log(f"  → Documento enviado para {nome}", "ok")
             except Exception:
-                actions.send_keys(Keys.ENTER).perform()
+                ActionChains(self.driver).send_keys(Keys.ENTER).perform()
                 self._log(f"  → Documento enviado (Enter) para {nome}", "ok")
 
             time.sleep(6)
