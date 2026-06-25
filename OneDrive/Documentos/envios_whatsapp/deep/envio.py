@@ -49,7 +49,7 @@ class App(ctk.CTk):
         self.minsize(700, 580)
         self.configure(fg_color=FUNDO)
 
-        self.caminho_arquivo = tk.StringVar()
+        self.arquivos = []          # lista de caminhos selecionados
         self.driver = None
         self.enviando = False
         self.usar_instancia_existente = tk.BooleanVar(value=True)
@@ -183,19 +183,19 @@ class App(ctk.CTk):
             fill="x", padx=4, pady=10
         )
 
-        # Card de opções de arquivo
-        card = ctk.CTkFrame(aba, fg_color=CARD, corner_radius=10)
-        card.pack(fill="x", padx=4, pady=(0, 8))
+        # ── Card: opções de envio de imagem ──────────────────────────────────
+        card_opcoes = ctk.CTkFrame(aba, fg_color=CARD, corner_radius=10)
+        card_opcoes.pack(fill="x", padx=4, pady=(0, 6))
 
         ctk.CTkLabel(
-            card,
-            text="Opções de envio de arquivo",
+            card_opcoes,
+            text="Opções de envio para imagens",
             font=ctk.CTkFont(size=12, weight="bold"),
             text_color=TEXTO,
         ).pack(anchor="w", padx=12, pady=(10, 4))
 
         ctk.CTkRadioButton(
-            card,
+            card_opcoes,
             text="🟢  Converter imagem para PDF antes de enviar  (100% sem sticker)",
             variable=self.tipo_envio,
             value="pdf",
@@ -206,8 +206,8 @@ class App(ctk.CTk):
         ).pack(anchor="w", padx=12, pady=(4, 2))
 
         ctk.CTkRadioButton(
-            card,
-            text="📄  Enviar como Documento (tenta via WhatsApp Web)",
+            card_opcoes,
+            text="📄  Enviar como Documento (via WhatsApp Web)",
             variable=self.tipo_envio,
             value="documento",
             fg_color=VERDE,
@@ -216,7 +216,7 @@ class App(ctk.CTk):
         ).pack(anchor="w", padx=12, pady=2)
 
         ctk.CTkRadioButton(
-            card,
+            card_opcoes,
             text="🖼️  Enviar como Imagem  ⚠️  (pode virar sticker)",
             variable=self.tipo_envio,
             value="imagem",
@@ -225,35 +225,74 @@ class App(ctk.CTk):
             text_color=TEXTO_MUDO,
         ).pack(anchor="w", padx=12, pady=(2, 10))
 
-        # Linha de seleção de arquivo
-        frame_arq = ctk.CTkFrame(aba, fg_color="transparent")
-        frame_arq.pack(fill="x", padx=4, pady=(0, 4))
+        # ── Card: lista de arquivos ───────────────────────────────────────────
+        card_arq = ctk.CTkFrame(aba, fg_color=CARD, corner_radius=10)
+        card_arq.pack(fill="x", padx=4, pady=(0, 8))
 
         ctk.CTkLabel(
-            frame_arq,
-            text="Arquivo para envio:",
-            font=ctk.CTkFont(size=12),
-            text_color=TEXTO_MUDO,
-            width=130,
-            anchor="w",
-        ).pack(side="left")
-
-        ctk.CTkEntry(
-            frame_arq,
-            textvariable=self.caminho_arquivo,
-            fg_color=CARD,
-            border_color=VERDE_ESC,
+            card_arq,
+            text="Arquivos para envio  (imagens e/ou PDFs)",
+            font=ctk.CTkFont(size=12, weight="bold"),
             text_color=TEXTO,
-            placeholder_text="Nenhum arquivo selecionado...",
-        ).pack(side="left", expand=True, fill="x", padx=(0, 8))
+        ).pack(anchor="w", padx=12, pady=(10, 4))
+
+        # Listbox de arquivos
+        list_frame = ctk.CTkFrame(card_arq, fg_color=FUNDO, corner_radius=6)
+        list_frame.pack(fill="x", padx=12, pady=(0, 6))
+
+        self.lb_arquivos = tk.Listbox(
+            list_frame,
+            font=("Consolas", 9),
+            bg=FUNDO, fg=TEXTO,
+            selectbackground=VERDE_ESC,
+            selectforeground=TEXTO,
+            relief="flat", bd=0,
+            height=4,
+            activestyle="none",
+        )
+        sb_arq = tk.Scrollbar(list_frame, orient="vertical", command=self.lb_arquivos.yview)
+        self.lb_arquivos.configure(yscrollcommand=sb_arq.set)
+        self.lb_arquivos.pack(side="left", fill="both", expand=True, padx=(6, 0), pady=4)
+        sb_arq.pack(side="right", fill="y", pady=4)
+
+        # Botões de gerenciamento de arquivos
+        frame_btns_arq = ctk.CTkFrame(card_arq, fg_color="transparent")
+        frame_btns_arq.pack(fill="x", padx=12, pady=(0, 10))
 
         ctk.CTkButton(
-            frame_arq,
-            text="📎  Selecionar",
-            command=self._selecionar_arquivo,
+            frame_btns_arq,
+            text="📷  Imagens",
+            command=self._adicionar_imagens,
             fg_color=VERDE_ESC,
             hover_color=VERDE,
-            width=120,
+            width=110,
+        ).pack(side="left", padx=(0, 6))
+
+        ctk.CTkButton(
+            frame_btns_arq,
+            text="📄  PDFs",
+            command=self._adicionar_pdfs,
+            fg_color=VERDE_ESC,
+            hover_color=VERDE,
+            width=90,
+        ).pack(side="left", padx=(0, 6))
+
+        ctk.CTkButton(
+            frame_btns_arq,
+            text="🗑  Remover",
+            command=self._remover_arquivo,
+            fg_color=CARD,
+            hover_color="#3D5260",
+            width=100,
+        ).pack(side="left", padx=(0, 6))
+
+        ctk.CTkButton(
+            frame_btns_arq,
+            text="✕  Limpar",
+            command=self._limpar_arquivos,
+            fg_color=CARD,
+            hover_color="#3D5260",
+            width=90,
         ).pack(side="left")
 
     # ── Aba Executar ─────────────────────────────────────────────────────────
@@ -360,14 +399,47 @@ class App(ctk.CTk):
         img.save(tmp.name, "PDF", resolution=150)
         return tmp.name
 
-    def _selecionar_arquivo(self):
-        path = filedialog.askopenfilename(
-            title="Selecione imagem ou PDF",
-            filetypes=[("Imagem/PDF", "*.jpg *.jpeg *.png *.pdf"), ("Todos", "*.*")],
+    def _adicionar_imagens(self):
+        paths = filedialog.askopenfilenames(
+            title="Selecione imagens",
+            filetypes=[("Imagens", "*.jpg *.jpeg *.png"), ("Todos", "*.*")],
         )
-        if path:
-            self.caminho_arquivo.set(path)
-            self._log(f"Arquivo selecionado: {os.path.basename(path)}", "aviso")
+        adicionados = 0
+        for p in paths:
+            if p not in self.arquivos:
+                self.arquivos.append(p)
+                self.lb_arquivos.insert("end", os.path.basename(p))
+                adicionados += 1
+        if adicionados:
+            self._log(f"🖼️  {adicionados} imagem(ns) adicionada(s)", "aviso")
+
+    def _adicionar_pdfs(self):
+        paths = filedialog.askopenfilenames(
+            title="Selecione PDFs",
+            filetypes=[("PDF", "*.pdf"), ("Todos", "*.*")],
+        )
+        adicionados = 0
+        for p in paths:
+            if p not in self.arquivos:
+                self.arquivos.append(p)
+                self.lb_arquivos.insert("end", os.path.basename(p))
+                adicionados += 1
+        if adicionados:
+            self._log(f"📄  {adicionados} PDF(s) adicionado(s)", "aviso")
+
+    def _remover_arquivo(self):
+        sel = self.lb_arquivos.curselection()
+        if sel:
+            idx = sel[0]
+            nome = self.lb_arquivos.get(idx)
+            self.lb_arquivos.delete(idx)
+            self.arquivos.pop(idx)
+            self._log(f"Removido: {nome}", "aviso")
+
+    def _limpar_arquivos(self):
+        self.lb_arquivos.delete(0, "end")
+        self.arquivos.clear()
+        self._log("Lista de arquivos limpa.", "aviso")
 
     def _abrir_chrome_debug(self):
         try:
@@ -415,7 +487,7 @@ class App(ctk.CTk):
     def _iniciar(self):
         csv_texto = self.txt_contatos.get("1.0", "end").strip()
         mensagem_template = self.txt_msg.get("1.0", "end").strip()
-        arquivo = self.caminho_arquivo.get().strip()
+        arquivos = list(self.arquivos)  # cópia da lista atual
 
         if not csv_texto:
             messagebox.showerror("Erro", "Adicione pelo menos um contato.")
@@ -423,9 +495,10 @@ class App(ctk.CTk):
         if not mensagem_template:
             messagebox.showerror("Erro", "Digite a mensagem a enviar.")
             return
-        if arquivo and not os.path.exists(arquivo):
-            messagebox.showerror("Erro", f"Arquivo não encontrado:\n{arquivo}")
-            return
+        for arq in arquivos:
+            if not os.path.exists(arq):
+                messagebox.showerror("Erro", f"Arquivo não encontrado:\n{arq}")
+                return
 
         try:
             df = pd.read_csv(io.StringIO(csv_texto))
@@ -447,7 +520,7 @@ class App(ctk.CTk):
         self.txt_log.delete("1.0", "end")
         self.txt_log.configure(state="disabled")
 
-        threading.Thread(target=self._executar, args=(df, mensagem_template, arquivo), daemon=True).start()
+        threading.Thread(target=self._executar, args=(df, mensagem_template, arquivos), daemon=True).start()
 
     def _parar(self):
         self.enviando = False
@@ -687,7 +760,7 @@ class App(ctk.CTk):
             self._log(f"  ⚠ Erro ao enviar documento [{type(e).__name__}]: {e}", "aviso")
             return False
 
-    def _executar(self, df, mensagem_template, arquivo):
+    def _executar(self, df, mensagem_template, arquivos):
         if not self._conectar_whatsapp():
             self._finalizar()
             return
@@ -696,19 +769,28 @@ class App(ctk.CTk):
         total = len(df)
         tipo_envio = self.tipo_envio.get()
 
-        # Pré-converte imagem para PDF uma única vez (fora do loop por contato)
-        arquivo_envio = arquivo
-        pdf_temp = None
-        eh_imagem = arquivo and os.path.splitext(arquivo)[1].lower() in (".jpg", ".jpeg", ".png")
-        if arquivo and eh_imagem and tipo_envio == "pdf":
-            try:
-                pdf_temp = self._converter_para_pdf(arquivo)
-                arquivo_envio = pdf_temp
-                self._log(f"🖼→📄 Imagem convertida para PDF: {pdf_temp}", "ok")
-            except Exception as e:
-                self._log(f"⚠ Falha ao converter para PDF: {e} — enviando original", "aviso")
-        elif arquivo and eh_imagem:
-            self._log("📌 IMAGEM detectada! Modo: " + tipo_envio, "aviso")
+        # Pré-processa cada arquivo: converte imagens para PDF se necessário
+        arquivos_envio = []
+        pdfs_temp = []
+        for arq in arquivos:
+            ext = os.path.splitext(arq)[1].lower()
+            eh_imagem = ext in (".jpg", ".jpeg", ".png")
+            if eh_imagem and tipo_envio == "pdf":
+                try:
+                    pdf_temp = self._converter_para_pdf(arq)
+                    arquivos_envio.append(pdf_temp)
+                    pdfs_temp.append(pdf_temp)
+                    self._log(f"🖼→📄 {os.path.basename(arq)} convertida para PDF", "ok")
+                except Exception as e:
+                    self._log(f"⚠ Falha ao converter {os.path.basename(arq)}: {e} — enviando original", "aviso")
+                    arquivos_envio.append(arq)
+            else:
+                arquivos_envio.append(arq)
+                if eh_imagem:
+                    self._log(f"📌 Imagem detectada ({os.path.basename(arq)}), modo: {tipo_envio}", "aviso")
+
+        if arquivos_envio:
+            self._log(f"📦 {len(arquivos_envio)} arquivo(s) serão enviados por contato.", "info")
 
         try:
           for index, linha in df.iterrows():
@@ -748,8 +830,12 @@ class App(ctk.CTk):
                 self._log(f"  → Texto enviado para {nome}", "info")
                 time.sleep(3)
 
-                if arquivo_envio and self.enviando:
-                    self._enviar_arquivo_como_documento(arquivo_envio, nome, numero_formatado)
+                if arquivos_envio and self.enviando:
+                    for i, arq_envio in enumerate(arquivos_envio, 1):
+                        if not self.enviando:
+                            break
+                        self._log(f"  → Enviando arquivo {i}/{len(arquivos_envio)}: {os.path.basename(arq_envio)}", "info")
+                        self._enviar_arquivo_como_documento(arq_envio, nome, numero_formatado)
                 else:
                     time.sleep(3)
 
@@ -768,12 +854,12 @@ class App(ctk.CTk):
             self.after(0, self._progresso_step)
 
         finally:
-            # Remove PDF temporário gerado pela conversão de imagem
-            if pdf_temp and os.path.exists(pdf_temp):
-                try:
-                    os.remove(pdf_temp)
-                except Exception:
-                    pass
+            for pdf_temp in pdfs_temp:
+                if os.path.exists(pdf_temp):
+                    try:
+                        os.remove(pdf_temp)
+                    except Exception:
+                        pass
 
         self._log(f"\nDisparos encerrados! ({index + 1}/{total} processados)", "ok")
         self._finalizar()
