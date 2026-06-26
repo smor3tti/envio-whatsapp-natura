@@ -49,11 +49,10 @@ class App(ctk.CTk):
         self.minsize(700, 580)
         self.configure(fg_color=FUNDO)
 
-        self.arquivos = []          # lista de caminhos selecionados
+        self.arquivos = []
         self.driver = None
         self.enviando = False
         self.usar_instancia_existente = tk.BooleanVar(value=True)
-        self.tipo_envio = tk.StringVar(value="pdf")   # "pdf" | "imagem" | "documento"
         self.pasta_downloads = os.path.join(os.path.expanduser("~"), "Downloads")
 
         self._build_ui()
@@ -182,48 +181,6 @@ class App(ctk.CTk):
         ctk.CTkFrame(aba, fg_color=CARD, height=2, corner_radius=2).pack(
             fill="x", padx=4, pady=10
         )
-
-        # ── Card: opções de envio de imagem ──────────────────────────────────
-        card_opcoes = ctk.CTkFrame(aba, fg_color=CARD, corner_radius=10)
-        card_opcoes.pack(fill="x", padx=4, pady=(0, 6))
-
-        ctk.CTkLabel(
-            card_opcoes,
-            text="Opções de envio para imagens",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            text_color=TEXTO,
-        ).pack(anchor="w", padx=12, pady=(10, 4))
-
-        ctk.CTkRadioButton(
-            card_opcoes,
-            text="🟢  Converter imagem para PDF antes de enviar  (100% sem sticker)",
-            variable=self.tipo_envio,
-            value="pdf",
-            fg_color=VERDE,
-            hover_color=VERDE_ESC,
-            text_color=TEXTO,
-            font=ctk.CTkFont(size=12, weight="bold"),
-        ).pack(anchor="w", padx=12, pady=(4, 2))
-
-        ctk.CTkRadioButton(
-            card_opcoes,
-            text="📄  Enviar como Documento (via WhatsApp Web)",
-            variable=self.tipo_envio,
-            value="documento",
-            fg_color=VERDE,
-            hover_color=VERDE_ESC,
-            text_color=TEXTO,
-        ).pack(anchor="w", padx=12, pady=2)
-
-        ctk.CTkRadioButton(
-            card_opcoes,
-            text="🖼️  Enviar como Imagem  ⚠️  (pode virar sticker)",
-            variable=self.tipo_envio,
-            value="imagem",
-            fg_color=VERDE,
-            hover_color=VERDE_ESC,
-            text_color=TEXTO_MUDO,
-        ).pack(anchor="w", padx=12, pady=(2, 10))
 
         # ── Card: lista de arquivos ───────────────────────────────────────────
         card_arq = ctk.CTkFrame(aba, fg_color=CARD, corner_radius=10)
@@ -597,167 +554,200 @@ class App(ctk.CTk):
             self._log(f"Erro ao iniciar Chrome: {e}", "erro")
             return False
 
-    def _enviar_arquivo_como_documento(self, arquivo, nome, numero_formatado):
-        """Reabre a conversa, clica no botão de anexo (encontrado pelo DOM relativo
-        ao campo de texto) e envia o arquivo como documento.
+    def _clicar_anexo(self):
+        """Clica no botão de anexo via DOM relativo ao campo de texto. Retorna resultado JS."""
+        return self.driver.execute_script("""
+            var compose = document.querySelector(
+                '[data-tab="10"][contenteditable="true"],' +
+                'div[contenteditable="true"][aria-label],' +
+                'div[contenteditable="true"]'
+            );
+            if (!compose) return '__NO_COMPOSE__';
+            var node = compose;
+            for (var i = 0; i < 12; i++) {
+                node = node.parentElement;
+                if (!node) break;
+                var spans = node.querySelectorAll('span[data-icon]');
+                for (var j = 0; j < spans.length; j++) {
+                    var ic = (spans[j].getAttribute('data-icon') || '').toLowerCase();
+                    if (ic.includes('attach') || ic.includes('clip') || ic.includes('plus')) {
+                        spans[j].click(); return 'icon:' + ic;
+                    }
+                }
+                var btns = node.querySelectorAll('button');
+                for (var k = 0; k < btns.length; k++) {
+                    var al = (btns[k].getAttribute('aria-label') || '').toLowerCase();
+                    if (al.includes('attach') || al.includes('clip') || al.includes('anexar')) {
+                        btns[k].click(); return 'aria:' + al;
+                    }
+                }
+            }
+            return '__NOT_FOUND__';
+        """)
+
+    def _clicar_documento(self):
+        """Clica na opção Documento no menu de anexo."""
+        return self.driver.execute_script("""
+            var termos = ['document','documento','documents','docs'];
+            var all = document.querySelectorAll('*');
+            for (var i = 0; i < all.length; i++) {
+                var el = all[i];
+                if (el.children.length > 2) continue;
+                var txt = (el.innerText || el.textContent || '').trim().toLowerCase();
+                for (var t = 0; t < termos.length; t++) {
+                    if (txt === termos[t]) { el.click(); return 'text:' + txt; }
+                }
+            }
+            var icons = document.querySelectorAll('span[data-icon]');
+            for (var j = 0; j < icons.length; j++) {
+                var ic = (icons[j].getAttribute('data-icon') || '').toLowerCase();
+                if (ic.includes('doc')) { icons[j].click(); return 'icon:' + ic; }
+            }
+            return null;
+        """)
+
+    def _enviar_texto(self, numero_formatado, nome, mensagem):
+        """Envia somente mensagem de texto (sem arquivos)."""
+        self.driver.get(f"https://web.whatsapp.com/send?phone={numero_formatado}&text=")
+        time.sleep(2)
+        wait = WebDriverWait(self.driver, 25)
+        campo = wait.until(EC.presence_of_element_located((
+            By.XPATH,
+            "//div[@contenteditable='true' and (@data-tab='10' or contains(@aria-label,'Digite uma mensagem'))]",
+        )))
+        time.sleep(0.8)
+        campo.click()
+        time.sleep(0.4)
+        pyperclip.copy(mensagem)
+        ActionChains(self.driver).key_down(Keys.CONTROL).send_keys("v").key_up(Keys.CONTROL).perform()
+        time.sleep(0.8)
+        ActionChains(self.driver).send_keys(Keys.ENTER).perform()
+        self._log(f"  → Texto enviado para {nome}", "info")
+        time.sleep(1.5)
+
+    def _enviar_com_arquivos(self, arquivos, nome, numero_formatado, mensagem):
+        """Navega para a conversa, adiciona cada arquivo antes de enviar.
+        O texto vai como legenda no primeiro arquivo; se falhar, envia separado.
         """
         try:
-            self._log(f"  → Enviando como documento para evitar sticker...", "info")
-            arquivo_abs = os.path.abspath(arquivo)
-
-            # Reabre a conversa — após enviar o texto via send?phone=... o WhatsApp
-            # desmonta o painel de conversa e volta ao chatlist.
             self.driver.get(f"https://web.whatsapp.com/send?phone={numero_formatado}&text=")
-            time.sleep(4)
-
-            # Aguarda o campo de texto ficar disponível
-            wait_local = WebDriverWait(self.driver, 30)
-            campo = wait_local.until(EC.presence_of_element_located((
+            time.sleep(2)
+            wait_local = WebDriverWait(self.driver, 25)
+            wait_local.until(EC.presence_of_element_located((
                 By.XPATH,
-                "//div[@contenteditable='true' and "
-                "(@data-tab='10' or contains(@aria-label,'Digite uma mensagem'))]",
+                "//div[@contenteditable='true' and (@data-tab='10' or contains(@aria-label,'Digite uma mensagem'))]",
             )))
-            time.sleep(1.5)
-            campo.click()
-            time.sleep(1)
+            time.sleep(0.8)
 
-            # Encontra o botão de anexo navegando pelo DOM a partir do campo de texto.
-            # querySelector feito dentro do JS — evita StaleElementReferenceException.
-            # Não pressionamos Escape aqui pois fecha a conversa no WhatsApp Web.
-            clicou = self.driver.execute_script("""
-                var compose = document.querySelector(
-                    '[data-tab="10"][contenteditable="true"], ' +
-                    'div[contenteditable="true"][aria-label], ' +
-                    'div[contenteditable="true"]'
-                );
-                if (!compose) return '__NO_COMPOSE__';
-                var allIcons = [];
-                var allBtns  = [];
-                var node = compose;
-                for (var i = 0; i < 12; i++) {
-                    node = node.parentElement;
-                    if (!node) break;
-                    var spans = node.querySelectorAll('span[data-icon]');
-                    for (var j = 0; j < spans.length; j++) {
-                        var ic = (spans[j].getAttribute('data-icon') || '').toLowerCase();
-                        allIcons.push(ic);
-                        if (ic.includes('attach') || ic.includes('clip') || ic.includes('plus')) {
-                            spans[j].click();
-                            return 'icon:' + ic;
-                        }
-                    }
-                    var btns = node.querySelectorAll('button');
-                    for (var k = 0; k < btns.length; k++) {
-                        var al = (btns[k].getAttribute('aria-label') || '').toLowerCase();
-                        allBtns.push(al || '?');
-                        if (al.includes('attach') || al.includes('clip') || al.includes('anexar')) {
-                            btns[k].click();
-                            return 'aria:' + al;
-                        }
-                    }
-                }
-                return '__NOT_FOUND__ icons=[' + allIcons.join(',') + '] btns=[' + allBtns.join(',') + ']';
-            """)
+            texto_enviado = False
 
-            if not clicou or clicou.startswith('__'):
-                self._log(f"  ⚠ Botão de anexo não encontrado: {clicou}", "aviso")
-                return False
-
-            self._log(f"  → Menu aberto ({clicou}), procurando opção Documento...", "info")
-            time.sleep(1.5)
-
-            # Clica na opção "Documento" do submenu para que o input correto apareça.
-            # O plus-rounded abre o menu de anexo; dentro dele há "Documento"/"Document".
-            clicou_doc = self.driver.execute_script("""
-                var termos = ['document', 'documento', 'documents', 'docs'];
-
-                // Tenta por texto em qualquer elemento folha visível
-                var all = document.querySelectorAll('*');
-                for (var i = 0; i < all.length; i++) {
-                    var el = all[i];
-                    if (el.children.length > 2) continue;
-                    var txt = (el.innerText || el.textContent || '').trim().toLowerCase();
-                    for (var t = 0; t < termos.length; t++) {
-                        if (txt === termos[t]) {
-                            el.click();
-                            return 'text:' + txt;
-                        }
-                    }
-                }
-
-                // Tenta por ícone de documento
-                var icons = document.querySelectorAll('span[data-icon]');
-                for (var j = 0; j < icons.length; j++) {
-                    var ic = (icons[j].getAttribute('data-icon') || '').toLowerCase();
-                    if (ic.includes('doc')) {
-                        icons[j].click();
-                        return 'icon:' + ic;
-                    }
-                }
-                return null;
-            """)
-            self._log(f"  → Opção documento: {clicou_doc}", "info")
-            time.sleep(1.5)
-
-            # Agora o input de documento deve estar no DOM
-            # Aguarda aparecer 2+ inputs (foto + documento) ou apenas o de documento
-            try:
-                WebDriverWait(self.driver, 10).until(
-                    lambda d: len(d.find_elements(By.XPATH, "//input[@type='file']")) > 0
-                )
-            except Exception:
-                self._log(f"  ⚠ Inputs não apareceram para {nome}", "aviso")
-                return False
-
-            inputs = self.driver.find_elements(By.XPATH, "//input[@type='file']")
-            self._log(f"  → {len(inputs)} input(s) no DOM", "info")
-
-            # Escolhe o input sem "image"/"video" no accept → é o de documentos
-            input_doc = None
-            for inp in inputs:
-                accept = (inp.get_attribute("accept") or "").lower()
-                if "image" not in accept and "video" not in accept:
-                    input_doc = inp
+            for i, arq in enumerate(arquivos):
+                if not self.enviando:
                     break
 
-            # Fallback: tenta inputs[0] e inputs[-1], loga accept de todos
-            if input_doc is None:
-                for i, inp in enumerate(inputs):
-                    self._log(f"  [DEBUG] input[{i}] accept='{inp.get_attribute('accept')}'", "aviso")
-                input_doc = inputs[0] if inputs else None
+                arq_abs = os.path.abspath(arq)
+                self._log(f"  → Adicionando arquivo {i+1}/{len(arquivos)}: {os.path.basename(arq_abs)}", "info")
 
-            if input_doc is None:
-                self._log(f"  ⚠ Nenhum input de documento encontrado para {nome}", "aviso")
-                return False
+                # Abre menu de anexo
+                clicou = self._clicar_anexo()
+                if not clicou or clicou.startswith('__'):
+                    self._log(f"  ⚠ Botão de anexo não encontrado", "aviso")
+                    continue
+                time.sleep(0.7)
 
-            # Torna o input interagível e envia o caminho
-            self.driver.execute_script(
-                "arguments[0].style.cssText='display:block!important;"
-                "visibility:visible!important;opacity:1!important;"
-                "position:fixed;top:0;left:0;width:1px;height:1px;';",
-                input_doc,
-            )
-            time.sleep(0.3)
-            input_doc.send_keys(arquivo_abs)
-            self._log(f"  → Arquivo selecionado para {nome}", "info")
-            time.sleep(5)
+                # Clica em Documento
+                self._clicar_documento()
+                time.sleep(0.7)
 
-            # Confirma envio
-            try:
-                btn_enviar = WebDriverWait(self.driver, 15).until(EC.element_to_be_clickable((
-                    By.XPATH, "//span[@data-testid='send'] | //div[@data-testid='send']"
-                )))
-                self.driver.execute_script("arguments[0].click();", btn_enviar)
-                self._log(f"  → Documento enviado para {nome}", "ok")
-            except Exception:
-                ActionChains(self.driver).send_keys(Keys.ENTER).perform()
-                self._log(f"  → Documento enviado (Enter) para {nome}", "ok")
+                # Aguarda input de arquivo
+                try:
+                    WebDriverWait(self.driver, 8).until(
+                        lambda d: len(d.find_elements(By.XPATH, "//input[@type='file']")) > 0
+                    )
+                except Exception:
+                    self._log(f"  ⚠ Input de arquivo não apareceu", "aviso")
+                    continue
 
-            time.sleep(6)
+                inputs = self.driver.find_elements(By.XPATH, "//input[@type='file']")
+                input_doc = None
+                for inp in inputs:
+                    accept = (inp.get_attribute("accept") or "").lower()
+                    if "image" not in accept and "video" not in accept:
+                        input_doc = inp
+                        break
+                if input_doc is None:
+                    input_doc = inputs[0] if inputs else None
+                if not input_doc:
+                    self._log(f"  ⚠ Nenhum input encontrado", "aviso")
+                    continue
+
+                self.driver.execute_script(
+                    "arguments[0].style.cssText='display:block!important;"
+                    "visibility:visible!important;opacity:1!important;"
+                    "position:fixed;top:0;left:0;width:1px;height:1px;';",
+                    input_doc,
+                )
+                time.sleep(0.2)
+                input_doc.send_keys(arq_abs)
+                time.sleep(2.5)
+
+                # No primeiro arquivo tenta adicionar legenda
+                if i == 0 and mensagem:
+                    try:
+                        legenda = WebDriverWait(self.driver, 5).until(
+                            EC.presence_of_element_located((
+                                By.XPATH,
+                                "//div[@contenteditable='true'][@data-tab='7'] | "
+                                "//div[@contenteditable='true'][contains(@aria-label,'Caption')] | "
+                                "//div[@contenteditable='true'][contains(@aria-label,'Legenda')] | "
+                                "//div[@contenteditable='true'][contains(@class,'caption')]",
+                            ))
+                        )
+                        pyperclip.copy(mensagem)
+                        legenda.click()
+                        time.sleep(0.3)
+                        ActionChains(self.driver).key_down(Keys.CONTROL).send_keys("v").key_up(Keys.CONTROL).perform()
+                        time.sleep(0.4)
+                        texto_enviado = True
+                        self._log(f"  → Legenda adicionada", "info")
+                    except Exception:
+                        self._log(f"  ⚠ Campo de legenda não encontrado — texto será enviado separado", "aviso")
+
+                # Clica em Enviar
+                try:
+                    btn_enviar = WebDriverWait(self.driver, 10).until(EC.element_to_be_clickable((
+                        By.XPATH, "//span[@data-testid='send'] | //div[@data-testid='send']"
+                    )))
+                    self.driver.execute_script("arguments[0].click();", btn_enviar)
+                    self._log(f"  → Arquivo {i+1} enviado para {nome}", "ok")
+                except Exception:
+                    ActionChains(self.driver).send_keys(Keys.ENTER).perform()
+                    self._log(f"  → Arquivo {i+1} enviado (Enter) para {nome}", "ok")
+
+                time.sleep(2.5)
+
+            # Se legenda falhou, envia texto como mensagem separada
+            if not texto_enviado and mensagem:
+                try:
+                    campo = self.driver.find_element(
+                        By.XPATH,
+                        "//div[@contenteditable='true' and (@data-tab='10' or contains(@aria-label,'Digite uma mensagem'))]",
+                    )
+                    campo.click()
+                    time.sleep(0.4)
+                    pyperclip.copy(mensagem)
+                    ActionChains(self.driver).key_down(Keys.CONTROL).send_keys("v").key_up(Keys.CONTROL).perform()
+                    time.sleep(0.6)
+                    ActionChains(self.driver).send_keys(Keys.ENTER).perform()
+                    self._log(f"  → Texto enviado para {nome}", "info")
+                    time.sleep(1.5)
+                except Exception as e:
+                    self._log(f"  ⚠ Falha ao enviar texto: {e}", "aviso")
+
             return True
 
         except Exception as e:
-            self._log(f"  ⚠ Erro ao enviar documento [{type(e).__name__}]: {e}", "aviso")
+            self._log(f"  ⚠ Erro [{type(e).__name__}]: {e}", "aviso")
             return False
 
     def _executar(self, df, mensagem_template, arquivos):
@@ -765,39 +755,33 @@ class App(ctk.CTk):
             self._finalizar()
             return
 
-        wait = WebDriverWait(self.driver, 30)
         total = len(df)
-        tipo_envio = self.tipo_envio.get()
 
-        # Pré-processa cada arquivo: converte imagens para PDF se necessário
+        # Converte imagens para PDF (sempre, para evitar sticker)
         arquivos_envio = []
         pdfs_temp = []
         for arq in arquivos:
-            ext = os.path.splitext(arq)[1].lower()
-            eh_imagem = ext in (".jpg", ".jpeg", ".png")
-            if eh_imagem and tipo_envio == "pdf":
+            if os.path.splitext(arq)[1].lower() in (".jpg", ".jpeg", ".png"):
                 try:
-                    pdf_temp = self._converter_para_pdf(arq)
-                    arquivos_envio.append(pdf_temp)
-                    pdfs_temp.append(pdf_temp)
+                    pdf = self._converter_para_pdf(arq)
+                    arquivos_envio.append(pdf)
+                    pdfs_temp.append(pdf)
                     self._log(f"🖼→📄 {os.path.basename(arq)} convertida para PDF", "ok")
                 except Exception as e:
-                    self._log(f"⚠ Falha ao converter {os.path.basename(arq)}: {e} — enviando original", "aviso")
+                    self._log(f"⚠ Falha ao converter {os.path.basename(arq)}: {e}", "aviso")
                     arquivos_envio.append(arq)
             else:
                 arquivos_envio.append(arq)
-                if eh_imagem:
-                    self._log(f"📌 Imagem detectada ({os.path.basename(arq)}), modo: {tipo_envio}", "aviso")
 
         if arquivos_envio:
-            self._log(f"📦 {len(arquivos_envio)} arquivo(s) serão enviados por contato.", "info")
+            self._log(f"📦 {len(arquivos_envio)} arquivo(s) por contato.", "info")
 
         try:
           for index, linha in df.iterrows():
             if not self.enviando:
                 break
 
-            nome = linha["Nome"]
+            nome = str(linha["Nome"])
             telefone_cru = str(linha["Telefone"])
             numeros = "".join(c for c in telefone_cru if c.isdigit())
 
@@ -808,37 +792,13 @@ class App(ctk.CTk):
 
             numero_formatado = f"55{numeros}" if not numeros.startswith("55") else numeros
             self._log(f"Processando: {nome} ({numero_formatado})...", "info")
+            mensagem = mensagem_template.replace("{nome}", nome)
 
             try:
-                self.driver.get(f"https://web.whatsapp.com/send?phone={numero_formatado}&text=")
-                time.sleep(4)
-
-                campo = wait.until(EC.presence_of_element_located((
-                    By.XPATH,
-                    "//div[@contenteditable='true' and (@data-tab='10' or contains(@aria-label, 'Digite uma mensagem'))]",
-                )))
-                time.sleep(2)
-                campo.click()
-                time.sleep(1)
-
-                mensagem_personalizada = mensagem_template.replace("{nome}", nome)
-                pyperclip.copy(mensagem_personalizada)
-                actions = ActionChains(self.driver)
-                actions.key_down(Keys.CONTROL).send_keys("v").key_up(Keys.CONTROL).perform()
-                time.sleep(2)
-                actions.send_keys(Keys.ENTER).perform()
-                self._log(f"  → Texto enviado para {nome}", "info")
-                time.sleep(3)
-
                 if arquivos_envio and self.enviando:
-                    for i, arq_envio in enumerate(arquivos_envio, 1):
-                        if not self.enviando:
-                            break
-                        self._log(f"  → Enviando arquivo {i}/{len(arquivos_envio)}: {os.path.basename(arq_envio)}", "info")
-                        self._enviar_arquivo_como_documento(arq_envio, nome, numero_formatado)
+                    self._enviar_com_arquivos(arquivos_envio, nome, numero_formatado, mensagem)
                 else:
-                    time.sleep(3)
-
+                    self._enviar_texto(numero_formatado, nome, mensagem)
                 self._log(f"✔ SUCESSO: {nome}", "ok")
 
             except Exception as error:
@@ -849,15 +809,15 @@ class App(ctk.CTk):
                     self._log(f"  → Screenshot: {screenshot_path}", "aviso")
                 except Exception:
                     pass
-                time.sleep(5)
+                time.sleep(3)
 
             self.after(0, self._progresso_step)
 
         finally:
-            for pdf_temp in pdfs_temp:
-                if os.path.exists(pdf_temp):
+            for pdf in pdfs_temp:
+                if os.path.exists(pdf):
                     try:
-                        os.remove(pdf_temp)
+                        os.remove(pdf)
                     except Exception:
                         pass
 
