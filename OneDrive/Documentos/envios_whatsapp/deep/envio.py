@@ -626,8 +626,9 @@ class App(ctk.CTk):
         time.sleep(1.5)
 
     def _enviar_com_arquivos(self, arquivos, nome, numero_formatado, mensagem):
-        """Navega para a conversa, adiciona cada arquivo antes de enviar.
-        O texto vai como legenda no primeiro arquivo; se falhar, envia separado.
+        """Navega para a conversa e faz 2 envios:
+        1) Todos os arquivos de uma vez (carregados juntos no mesmo input).
+        2) O texto da mensagem como mensagem separada.
         """
         try:
             self.driver.get(f"https://web.whatsapp.com/send?phone={numero_formatado}&text=")
@@ -639,110 +640,78 @@ class App(ctk.CTk):
             )))
             time.sleep(0.8)
 
-            texto_enviado = False
-
-            for i, arq in enumerate(arquivos):
-                if not self.enviando:
-                    break
-
-                arq_abs = os.path.abspath(arq)
-                self._log(f"  → Adicionando arquivo {i+1}/{len(arquivos)}: {os.path.basename(arq_abs)}", "info")
-
-                # Abre menu de anexo
-                clicou = self._clicar_anexo()
-                if not clicou or clicou.startswith('__'):
-                    self._log(f"  ⚠ Botão de anexo não encontrado", "aviso")
-                    continue
+            # ── Envio 1: todos os arquivos juntos ────────────────────────────
+            clicou = self._clicar_anexo()
+            if not clicou or clicou.startswith('__'):
+                self._log(f"  ⚠ Botão de anexo não encontrado: {clicou}", "aviso")
+            else:
                 time.sleep(0.7)
-
-                # Clica em Documento
                 self._clicar_documento()
                 time.sleep(0.7)
 
-                # Aguarda input de arquivo
                 try:
                     WebDriverWait(self.driver, 8).until(
                         lambda d: len(d.find_elements(By.XPATH, "//input[@type='file']")) > 0
                     )
                 except Exception:
-                    self._log(f"  ⚠ Input de arquivo não apareceu", "aviso")
-                    continue
+                    self._log("  ⚠ Input de arquivo não apareceu", "aviso")
+                else:
+                    inputs = self.driver.find_elements(By.XPATH, "//input[@type='file']")
+                    input_doc = None
+                    for inp in inputs:
+                        accept = (inp.get_attribute("accept") or "").lower()
+                        if "image" not in accept and "video" not in accept:
+                            input_doc = inp
+                            break
+                    if input_doc is None:
+                        input_doc = inputs[0] if inputs else None
 
-                inputs = self.driver.find_elements(By.XPATH, "//input[@type='file']")
-                input_doc = None
-                for inp in inputs:
-                    accept = (inp.get_attribute("accept") or "").lower()
-                    if "image" not in accept and "video" not in accept:
-                        input_doc = inp
-                        break
-                if input_doc is None:
-                    input_doc = inputs[0] if inputs else None
-                if not input_doc:
-                    self._log(f"  ⚠ Nenhum input encontrado", "aviso")
-                    continue
-
-                self.driver.execute_script(
-                    "arguments[0].style.cssText='display:block!important;"
-                    "visibility:visible!important;opacity:1!important;"
-                    "position:fixed;top:0;left:0;width:1px;height:1px;';",
-                    input_doc,
-                )
-                time.sleep(0.2)
-                input_doc.send_keys(arq_abs)
-                time.sleep(2.5)
-
-                # No primeiro arquivo tenta adicionar legenda
-                if i == 0 and mensagem:
-                    try:
-                        legenda = WebDriverWait(self.driver, 5).until(
-                            EC.presence_of_element_located((
-                                By.XPATH,
-                                "//div[@contenteditable='true'][@data-tab='7'] | "
-                                "//div[@contenteditable='true'][contains(@aria-label,'Caption')] | "
-                                "//div[@contenteditable='true'][contains(@aria-label,'Legenda')] | "
-                                "//div[@contenteditable='true'][contains(@class,'caption')]",
-                            ))
+                    if input_doc:
+                        # Habilita multiple e torna visível
+                        self.driver.execute_script(
+                            "arguments[0].setAttribute('multiple','');"
+                            "arguments[0].style.cssText='display:block!important;"
+                            "visibility:visible!important;opacity:1!important;"
+                            "position:fixed;top:0;left:0;width:1px;height:1px;';",
+                            input_doc,
                         )
-                        pyperclip.copy(mensagem)
-                        legenda.click()
-                        time.sleep(0.3)
-                        ActionChains(self.driver).key_down(Keys.CONTROL).send_keys("v").key_up(Keys.CONTROL).perform()
-                        time.sleep(0.4)
-                        texto_enviado = True
-                        self._log(f"  → Legenda adicionada", "info")
-                    except Exception:
-                        self._log(f"  ⚠ Campo de legenda não encontrado — texto será enviado separado", "aviso")
+                        time.sleep(0.2)
+                        # Envia todos os caminhos de uma vez (separados por \n)
+                        todos_paths = "\n".join(os.path.abspath(a) for a in arquivos)
+                        input_doc.send_keys(todos_paths)
+                        self._log(f"  → {len(arquivos)} arquivo(s) carregado(s)", "info")
+                        time.sleep(3)
 
-                # Clica em Enviar
-                try:
-                    btn_enviar = WebDriverWait(self.driver, 10).until(EC.element_to_be_clickable((
-                        By.XPATH, "//span[@data-testid='send'] | //div[@data-testid='send']"
-                    )))
-                    self.driver.execute_script("arguments[0].click();", btn_enviar)
-                    self._log(f"  → Arquivo {i+1} enviado para {nome}", "ok")
-                except Exception:
-                    ActionChains(self.driver).send_keys(Keys.ENTER).perform()
-                    self._log(f"  → Arquivo {i+1} enviado (Enter) para {nome}", "ok")
+                        try:
+                            btn = WebDriverWait(self.driver, 10).until(EC.element_to_be_clickable((
+                                By.XPATH, "//span[@data-testid='send'] | //div[@data-testid='send']"
+                            )))
+                            self.driver.execute_script("arguments[0].click();", btn)
+                            self._log(f"  → Arquivos enviados para {nome}", "ok")
+                        except Exception:
+                            ActionChains(self.driver).send_keys(Keys.ENTER).perform()
+                            self._log(f"  → Arquivos enviados (Enter) para {nome}", "ok")
 
-                time.sleep(2.5)
+                        time.sleep(2.5)
+                    else:
+                        self._log("  ⚠ Nenhum input de arquivo encontrado", "aviso")
 
-            # Se legenda falhou, envia texto como mensagem separada
-            if not texto_enviado and mensagem:
-                try:
-                    campo = self.driver.find_element(
-                        By.XPATH,
-                        "//div[@contenteditable='true' and (@data-tab='10' or contains(@aria-label,'Digite uma mensagem'))]",
-                    )
-                    campo.click()
-                    time.sleep(0.4)
-                    pyperclip.copy(mensagem)
-                    ActionChains(self.driver).key_down(Keys.CONTROL).send_keys("v").key_up(Keys.CONTROL).perform()
-                    time.sleep(0.6)
-                    ActionChains(self.driver).send_keys(Keys.ENTER).perform()
-                    self._log(f"  → Texto enviado para {nome}", "info")
-                    time.sleep(1.5)
-                except Exception as e:
-                    self._log(f"  ⚠ Falha ao enviar texto: {e}", "aviso")
+            # ── Envio 2: texto ────────────────────────────────────────────────
+            try:
+                campo = self.driver.find_element(
+                    By.XPATH,
+                    "//div[@contenteditable='true' and (@data-tab='10' or contains(@aria-label,'Digite uma mensagem'))]",
+                )
+                campo.click()
+                time.sleep(0.4)
+                pyperclip.copy(mensagem)
+                ActionChains(self.driver).key_down(Keys.CONTROL).send_keys("v").key_up(Keys.CONTROL).perform()
+                time.sleep(0.6)
+                ActionChains(self.driver).send_keys(Keys.ENTER).perform()
+                self._log(f"  → Texto enviado para {nome}", "info")
+                time.sleep(1.5)
+            except Exception as e:
+                self._log(f"  ⚠ Falha ao enviar texto: {e}", "aviso")
 
             return True
 
